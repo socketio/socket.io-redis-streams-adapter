@@ -25,6 +25,19 @@ export function shouldNotHappen(done) {
   return () => done(new Error("should not happen"));
 }
 
+export function failNextCall(redisClient: any, methods: string[]) {
+  for (const method of methods) {
+    const original = redisClient[method];
+    if (typeof original !== "function") {
+      continue;
+    }
+    redisClient[method] = () => {
+      redisClient[method] = original;
+      return Promise.reject(new Error("Socket closed unexpectedly"));
+    };
+  }
+}
+
 const NODES_COUNT = 3;
 
 interface TestContext {
@@ -33,6 +46,7 @@ interface TestContext {
   clientSockets: ClientSocket[];
   cleanup: () => void;
   ports: number[];
+  redisClients: any[];
 }
 
 export function setup(
@@ -87,6 +101,7 @@ export function setup(
       serverSockets,
       clientSockets,
       ports,
+      redisClients,
       cleanup: () => {
         servers.forEach((server) => server.close());
         clientSockets.forEach((socket) => socket.disconnect());

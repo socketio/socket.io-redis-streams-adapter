@@ -1,7 +1,7 @@
 import { Server, Socket as ServerSocket } from "socket.io";
-import { Socket as ClientSocket } from "socket.io-client";
+import { io as ioc, Socket as ClientSocket } from "socket.io-client";
 import expect = require("expect.js");
-import { times, sleep, setup, shouldNotHappen } from "./util";
+import { times, sleep, setup, shouldNotHappen, failNextCall } from "./util";
 import { RedisStreamsAdapterOptions } from "../lib";
 
 export function testSuite(
@@ -378,6 +378,100 @@ export function testSuite(
           done();
         });
       });
+    });
+  });
+
+  describe("Redis errors", () => {
+    let servers: Server[];
+    let redisClients: any[];
+    let ports: number[];
+    let cleanup: () => void;
+    let unhandledRejections: unknown[];
+
+    const onUnhandledRejection = (reason: unknown) => {
+      unhandledRejections.push(reason);
+    };
+
+    beforeEach(() => {
+      unhandledRejections = [];
+      process.on("unhandledRejection", onUnhandledRejection);
+    });
+
+    afterEach(() => {
+      process.off("unhandledRejection", onUnhandledRejection);
+      cleanup();
+    });
+
+    it("subscribes again after a failed SUBSCRIBE command", async function () {
+      this.timeout(5000);
+
+      ({ servers, cleanup } = await setup(
+        async () => {
+          const redisClient = await initRedisClient();
+          const duplicate = redisClient.duplicate;
+          redisClient.duplicate = (...args) => {
+            const subClient = duplicate.apply(redisClient, args);
+            failNextCall(subClient, ["subscribe", "sSubscribe", "ssubscribe"]);
+            return subClient;
+          };
+          return redisClient;
+        },
+        {},
+        adapterOptions
+      ));
+
+      // the adapter retries after 2 seconds
+      await sleep(2500);
+
+      const sockets = await servers[0].fetchSockets();
+      expect(sockets.length).to.eql(3);
+      expect(unhandledRejections).to.eql([]);
+    });
+
+    it("handles a failed PUBLISH command", async () => {
+      ({ servers, redisClients, cleanup } = await setup(
+        initRedisClient,
+        {},
+        adapterOptions
+      ));
+
+      failNextCall(redisClients[0], ["publish", "sPublish", "spublish"]);
+      servers[0].serverSideEmit("hello");
+      await sleep(100);
+
+      const sockets = await servers[0].fetchSockets();
+      expect(sockets.length).to.eql(3);
+      expect(unhandledRejections).to.eql([]);
+    });
+
+    it("handles a failed SET command when persisting a session", async () => {
+      ({ servers, redisClients, ports, cleanup } = await setup(
+        initRedisClient,
+        {
+          connectionStateRecovery: {
+            maxDisconnectionDuration: 5000,
+          },
+        },
+        adapterOptions
+      ));
+
+      const socket = ioc(`http://localhost:${ports[0]}`, {
+        reconnectionDelay: 20,
+      });
+      await new Promise((resolve) => socket.once("connect", resolve));
+
+      // under the hood, the client saves the offset of this packet
+      servers[0].emit("init");
+      await new Promise((resolve) => socket.once("init", resolve));
+
+      failNextCall(redisClients[0], ["set"]);
+      socket.io.engine.close();
+      await new Promise((resolve) => socket.once("connect", resolve));
+
+      expect(socket.recovered).to.eql(false);
+      expect(unhandledRejections).to.eql([]);
+
+      socket.disconnect();
     });
   });
 }

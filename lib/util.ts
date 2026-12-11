@@ -1,3 +1,7 @@
+import debugModule from "debug";
+
+const debug = debugModule("socket.io-redis-streams-adapter");
+
 export function hasBinary(obj: any, toJSON?: boolean): boolean {
   if (!obj || typeof obj !== "object") {
     return false;
@@ -223,15 +227,47 @@ export function SPUBLISH(redisClient: any, channel: string, payload: Buffer) {
 
 const RETURN_BUFFERS = true;
 
+const SUBSCRIBE_RETRY_DELAY_IN_MS = 2_000;
+
+function isClosed(redisClient: any) {
+  return isRedisV4Client(redisClient)
+    ? !redisClient.isOpen
+    : redisClient.status === "end";
+}
+
+/**
+ * Sends the (S)SUBSCRIBE command until it succeeds, since a failed subscription is not restored upon reconnection
+ *
+ * @param subClient
+ * @param subscribe
+ */
+function subscribeUntilSuccess(
+  subClient: any,
+  subscribe: () => Promise<unknown>
+) {
+  subscribe().catch((e) => {
+    if (isClosed(subClient)) {
+      return;
+    }
+    debug("error while subscribing: %s", e.message);
+    setTimeout(
+      () => subscribeUntilSuccess(subClient, subscribe),
+      SUBSCRIBE_RETRY_DELAY_IN_MS
+    );
+  });
+}
+
 export function SUBSCRIBE(
   subClient: any,
   channels: string[],
   listener: (payload: Buffer) => void
 ) {
   if (isRedisV4Client(subClient)) {
-    subClient.subscribe(channels, listener, RETURN_BUFFERS);
+    subscribeUntilSuccess(subClient, () =>
+      subClient.subscribe(channels, listener, RETURN_BUFFERS)
+    );
   } else {
-    subClient.subscribe(channels);
+    subscribeUntilSuccess(subClient, () => subClient.subscribe(channels));
     subClient.on("messageBuffer", (channel: Buffer, payload: Buffer) => {
       if (channels.includes(channel.toString())) {
         listener(payload);
@@ -248,11 +284,13 @@ export function SSUBSCRIBE(
   if (isRedisV4Client(subClient)) {
     // note: we could also have used a hash tag ({...}) to ensure the channels are mapped to the same slot
     for (const channel of channels) {
-      subClient.sSubscribe(channel, listener, RETURN_BUFFERS);
+      subscribeUntilSuccess(subClient, () =>
+        subClient.sSubscribe(channel, listener, RETURN_BUFFERS)
+      );
     }
   } else {
     for (const channel of channels) {
-      subClient.ssubscribe(channel);
+      subscribeUntilSuccess(subClient, () => subClient.ssubscribe(channel));
     }
     subClient.on("smessageBuffer", (channel: Buffer, payload: Buffer) => {
       if (channels.includes(channel.toString())) {
