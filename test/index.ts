@@ -1,7 +1,7 @@
 import { Server, Socket as ServerSocket } from "socket.io";
 import { Socket as ClientSocket } from "socket.io-client";
 import expect = require("expect.js");
-import { times, sleep, setup, shouldNotHappen } from "./util";
+import { times, sleep, setup, shouldNotHappen, failNextCall } from "./util";
 import { RedisStreamsAdapterOptions } from "../lib";
 
 export function testSuite(
@@ -378,6 +378,53 @@ export function testSuite(
           done();
         });
       });
+    });
+  });
+
+  describe("Redis errors", () => {
+    let servers: Server[];
+    let cleanup: () => void;
+    let unhandledRejections: unknown[];
+
+    // under the default --unhandled-rejections=throw mode, an unhandled rejection would crash the process
+    const onUnhandledRejection = (reason: unknown) => {
+      unhandledRejections.push(reason);
+    };
+
+    beforeEach(() => {
+      unhandledRejections = [];
+      process.on("unhandledRejection", onUnhandledRejection);
+    });
+
+    afterEach(() => {
+      process.off("unhandledRejection", onUnhandledRejection);
+      cleanup();
+    });
+
+    it("subscribes again after a failed SUBSCRIBE command", async function () {
+      this.timeout(5000);
+
+      ({ servers, cleanup } = await setup(
+        async () => {
+          const redisClient = await initRedisClient();
+          const duplicate = redisClient.duplicate;
+          redisClient.duplicate = (...args) => {
+            const subClient = duplicate.apply(redisClient, args);
+            failNextCall(subClient, ["subscribe", "sSubscribe", "ssubscribe"]);
+            return subClient;
+          };
+          return redisClient;
+        },
+        {},
+        adapterOptions
+      ));
+
+      // the adapter sends the command again after 2 seconds
+      await sleep(2500);
+
+      const sockets = await servers[0].fetchSockets();
+      expect(sockets.length).to.eql(3);
+      expect(unhandledRejections).to.eql([]);
     });
   });
 }
