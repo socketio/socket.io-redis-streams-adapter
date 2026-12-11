@@ -50,6 +50,7 @@ interface TestContext {
   clientSockets: ClientSocket[];
   cleanup: () => void;
   ports: number[];
+  redisClients: any[];
 }
 
 export function setup(
@@ -104,6 +105,7 @@ export function setup(
       serverSockets,
       clientSockets,
       ports,
+      redisClients,
       cleanup: () => {
         servers.forEach((server) => server.close());
         clientSockets.forEach((socket) => socket.disconnect());

@@ -314,12 +314,11 @@ class RedisStreamsAdapter extends ClusterAdapter {
     if (isEphemeral(message)) {
       // ephemeral messages are sent with Redis PUB/SUB
       const payload = Buffer.from(encode(message));
-      (this.#opts.useShardedPubSub ? SPUBLISH : PUBLISH)(
+      return (this.#opts.useShardedPubSub ? SPUBLISH : PUBLISH)(
         this.#redisClient,
         this.#publicChannel,
         payload
-      );
-      return Promise.resolve("");
+      ).then(() => "");
     }
 
     return XADD(
@@ -431,7 +430,9 @@ class RedisStreamsAdapter extends ClusterAdapter {
       sessionKey,
       encodedSession,
       this.nsp.server.opts.connectionStateRecovery.maxDisconnectionDuration
-    );
+    ).catch((e) => {
+      debug("error while persisting session: %s", e.message);
+    });
   }
 
   override async restoreSession(
