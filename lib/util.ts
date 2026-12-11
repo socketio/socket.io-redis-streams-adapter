@@ -227,9 +227,6 @@ export function SPUBLISH(redisClient: any, channel: string, payload: Buffer) {
 
 const RETURN_BUFFERS = true;
 
-/**
- * The maximum reconnection delay of both the `redis` and the `ioredis` packages
- */
 const SUBSCRIBE_RETRY_DELAY_IN_MS = 2_000;
 
 function isClosed(redisClient: any) {
@@ -239,8 +236,7 @@ function isClosed(redisClient: any) {
 }
 
 /**
- * Sends the (S)SUBSCRIBE command until it succeeds, since the Redis client does not restore a subscription that has
- * failed (for example, if the connection was closed before the server replied) upon reconnection.
+ * Sends the (S)SUBSCRIBE command until it succeeds, since a failed subscription is not restored upon reconnection
  *
  * @param subClient
  * @param subscribe

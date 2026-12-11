@@ -25,10 +25,6 @@ export function shouldNotHappen(done) {
   return () => done(new Error("should not happen"));
 }
 
-/**
- * Makes the next call to the given methods fail, like a Redis client does when the connection is closed before the
- * server replies.
- */
 export function failNextCall(redisClient: any, methods: string[]) {
   for (const method of methods) {
     const original = redisClient[method];

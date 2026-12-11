@@ -388,7 +388,6 @@ export function testSuite(
     let cleanup: () => void;
     let unhandledRejections: unknown[];
 
-    // under the default --unhandled-rejections=throw mode, an unhandled rejection would crash the process
     const onUnhandledRejection = (reason: unknown) => {
       unhandledRejections.push(reason);
     };
@@ -421,7 +420,7 @@ export function testSuite(
         adapterOptions
       ));
 
-      // the adapter sends the command again after 2 seconds
+      // the adapter retries after 2 seconds
       await sleep(2500);
 
       const sockets = await servers[0].fetchSockets();
@@ -461,7 +460,7 @@ export function testSuite(
       });
       await new Promise((resolve) => socket.once("connect", resolve));
 
-      // the client saves the offset of this packet, so it will try to restore its session upon reconnection
+      // under the hood, the client saves the offset of this packet
       servers[0].emit("init");
       await new Promise((resolve) => socket.once("init", resolve));
 
